@@ -1,0 +1,132 @@
+'use client'
+import { useEffect, useState } from 'react'
+import Link from 'next/link'
+import { Package, RefreshCw, FileText, MessageSquare, ArrowRight } from 'lucide-react'
+import { useAuth } from '@/hooks/useAuth'
+import { getClientOrders, getClientSubscriptions } from '@/lib/firestore'
+import { formatCurrency, formatDate } from '@/lib/utils'
+import type { Order, Subscription } from '@/types'
+
+const STATUS_COLORS: Record<string, string> = {
+  pending: 'badge-warning', confirmed: 'badge-info', in_progress: 'badge-primary',
+  delivered: 'badge-success', cancelled: 'badge-danger',
+}
+
+export default function DashboardPage() {
+  const { user } = useAuth()
+  const [orders, setOrders] = useState<Order[]>([])
+  const [subs, setSubs] = useState<Subscription[]>([])
+  const [loading, setLoading] = useState(true)
+
+  useEffect(() => {
+    if (!user) return
+    Promise.all([
+      getClientOrders(user.uid),
+      getClientSubscriptions(user.uid),
+    ]).then(([o, s]) => { setOrders(o); setSubs(s); setLoading(false) })
+  }, [user])
+
+  const activeSubs = subs.filter(s => s.status === 'active').length
+  const totalSpent = orders.filter(o => o.paymentStatus === 'paid').reduce((s, o) => s + o.totalAmount, 0)
+
+  return (
+    <div className="space-y-8">
+      {/* Greeting */}
+      <div>
+        <h1 className="font-heading font-extrabold text-2xl sm:text-3xl">
+          Welcome back, <span className="text-gradient">{user?.name?.split(' ')[0]}</span> 👋
+        </h1>
+        <p className="text-text-muted mt-1">Here&apos;s what&apos;s happening with your projects.</p>
+      </div>
+
+      {/* Stat cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+        {[
+          { icon: Package,    label: 'Active Orders',    value: loading ? '…' : String(orders.filter(o => o.status === 'in_progress').length), color: 'text-primary', bg: 'bg-primary/10' },
+          { icon: RefreshCw,  label: 'Subscriptions',    value: loading ? '…' : String(activeSubs), color: 'text-info', bg: 'bg-info/10' },
+          { icon: FileText,   label: 'Total Spent',      value: loading ? '…' : formatCurrency(totalSpent), color: 'text-success', bg: 'bg-success/10' },
+          { icon: MessageSquare,label:'Total Orders',    value: loading ? '…' : String(orders.length), color: 'text-warning', bg: 'bg-warning/10' },
+        ].map(({ icon: Icon, label, value, color, bg }) => (
+          <div key={label} className="card p-5">
+            <div className={`w-10 h-10 rounded-xl ${bg} flex items-center justify-center mb-3`}>
+              <Icon size={18} className={color} />
+            </div>
+            <p className="font-heading font-extrabold text-2xl">{value}</p>
+            <p className="text-text-muted text-xs mt-0.5">{label}</p>
+          </div>
+        ))}
+      </div>
+
+      {/* Recent orders */}
+      <div className="card overflow-hidden">
+        <div className="flex items-center justify-between p-5 border-b border-[rgba(255,255,255,0.06)]">
+          <h2 className="font-heading font-bold text-base">Recent Orders</h2>
+          <Link href="/dashboard/orders" className="text-xs text-primary hover:underline flex items-center gap-1">
+            View All <ArrowRight size={12} />
+          </Link>
+        </div>
+        {loading ? (
+          <div className="p-8 text-center text-text-muted text-sm">Loading…</div>
+        ) : orders.length === 0 ? (
+          <div className="p-12 text-center">
+            <Package size={36} className="text-text-faint mx-auto mb-3" />
+            <p className="font-heading font-semibold mb-1">No orders yet</p>
+            <p className="text-text-muted text-sm mb-5">Browse our packages and start building your project.</p>
+            <Link href="/packages" className="btn btn-primary btn-sm">Browse Packages</Link>
+          </div>
+        ) : (
+          <div className="divide-y divide-[rgba(255,255,255,0.04)]">
+            {orders.slice(0, 5).map(order => (
+              <Link key={order.id} href={`/dashboard/orders/${order.id}`}
+                className="flex items-center gap-4 p-4 hover:bg-white/[0.02] transition-colors group">
+                <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
+                  <Package size={16} className="text-primary" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm truncate">{order.packageName || 'Order'}</p>
+                  <p className="text-text-faint text-xs">{order.invoiceNumber} · {formatDate(order.createdAt?.toDate?.() || order.createdAt)}</p>
+                </div>
+                <div className="flex items-center gap-3 flex-shrink-0">
+                  <span className={`badge ${STATUS_COLORS[order.status] || 'badge-muted'} capitalize`}>{order.status.replace('_', ' ')}</span>
+                  <span className="font-heading font-bold text-sm">{formatCurrency(order.totalAmount)}</span>
+                  <ArrowRight size={14} className="text-text-faint group-hover:text-primary transition-colors" />
+                </div>
+              </Link>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Active subscriptions */}
+      {activeSubs > 0 && (
+        <div className="card overflow-hidden">
+          <div className="flex items-center justify-between p-5 border-b border-[rgba(255,255,255,0.06)]">
+            <h2 className="font-heading font-bold text-base">Active Subscriptions</h2>
+            <Link href="/dashboard/subscriptions" className="text-xs text-primary hover:underline flex items-center gap-1">
+              View All <ArrowRight size={12} />
+            </Link>
+          </div>
+          <div className="divide-y divide-[rgba(255,255,255,0.04)]">
+            {subs.filter(s => s.status === 'active').slice(0, 3).map(sub => (
+              <div key={sub.id} className="flex items-center gap-4 p-4">
+                <div className="w-10 h-10 rounded-xl bg-info/10 flex items-center justify-center flex-shrink-0">
+                  <RefreshCw size={16} className="text-info" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm truncate">{sub.packageName}</p>
+                  <p className="text-text-faint text-xs capitalize">
+                    {sub.plan} · Next billing: {formatDate(sub.nextBillingDate?.toDate?.() || sub.nextBillingDate)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3 flex-shrink-0">
+                  <span className="badge badge-success">Active</span>
+                  <span className="font-heading font-bold text-sm">{formatCurrency(sub.amount)}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

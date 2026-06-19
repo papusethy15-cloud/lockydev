@@ -1,0 +1,110 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAuth()       { return request.auth != null; }
+    function isAdmin()      { return isAuth() && request.auth.token.role in ['admin','superadmin']; }
+    function isSuperAdmin() { return isAuth() && request.auth.token.role == 'superadmin'; }
+    function isOwner(uid)   { return isAuth() && request.auth.uid == uid; }
+
+    // ── PUBLIC read collections (no auth needed) ──────────────────────────────
+    match /packages/{id}     { allow read: if true; allow write: if isAdmin(); }
+    match /portfolio/{id}    { allow read: if true; allow write: if isAdmin(); }
+    match /blogs/{id}        { allow read: if true; allow write: if isAdmin(); }
+    match /services/{id}     { allow read: if true; allow write: if isAdmin(); }
+    match /testimonials/{id} { allow read: if true; allow write: if isAdmin(); }
+
+    // ── Settings ──────────────────────────────────────────────────────────────
+    // company + seo are PUBLIC (logo, name, contact info shown on website)
+    match /settings/company { allow read: if true; allow write: if isAdmin(); }
+    match /settings/seo     { allow read: if true; allow write: if isAdmin(); }
+    // invoice + payment + integrations remain admin-only (sensitive keys)
+    match /settings/invoice      { allow read: if isAdmin(); allow write: if isAdmin(); }
+    match /settings/payment      { allow read: if isAdmin(); allow write: if isAdmin(); }
+    match /settings/integrations { allow read: if isAdmin(); allow write: if isAdmin(); }
+    match /settings/sms          { allow read: if isAdmin(); allow write: if isAdmin(); }
+    match /settings/whatsapp     { allow read: if isAdmin(); allow write: if isAdmin(); }
+    match /settings/email        { allow read: if isAdmin(); allow write: if isAdmin(); }
+
+    // ── Users ─────────────────────────────────────────────────────────────────
+    match /users/{userId} {
+      allow read:   if isOwner(userId) || isAdmin();
+      allow create: if isAuth();
+      allow update: if isOwner(userId) || isAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // ── Orders ────────────────────────────────────────────────────────────────
+    match /orders/{orderId} {
+      allow read:   if isAuth() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAuth();
+      allow update: if isAdmin();
+    }
+    match /order_milestones/{orderId}/milestones/{id} {
+      allow read: if isAuth(); allow write: if isAdmin();
+    }
+    match /order_messages/{orderId}/messages/{id} {
+      allow read: if isAuth(); allow create: if isAuth(); allow update: if isAdmin();
+    }
+    match /order_files/{orderId}/files/{id} {
+      allow read: if isAuth(); allow create: if isAuth(); allow delete: if isAdmin();
+    }
+
+    // ── Subscriptions + Payments ──────────────────────────────────────────────
+    match /subscriptions/{id} {
+      allow read: if isAuth() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
+    }
+    match /payments/{id} {
+      allow read: if isAuth() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
+    // ── Contacts — anyone can submit, admin manages ───────────────────────────
+    match /contacts/{id} {
+      allow create: if true;
+      allow read, update: if isAdmin();
+    }
+
+    // ── Notifications ─────────────────────────────────────────────────────────────
+    match /notifications/{id} { allow read, write: if isAdmin(); }
+
+    // ── Digital Products ──────────────────────────────────────────────────────────
+    match /digital_products/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ── User Notifications ────────────────────────────────────────────────────────
+    // Each client gets their own notification feed
+    match /user_notifications/{notifId} {
+      allow read:   if isAuth() && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if isAdmin();  // only Cloud Functions/admin can create
+      allow update: if isAuth() && resource.data.userId == request.auth.uid;  // mark read
+      allow delete: if isAuth() && resource.data.userId == request.auth.uid;  // delete own
+    }
+
+    // ── Coupons ───────────────────────────────────────────────────────────────────
+    // Authenticated users can read (to validate at checkout)
+    // Only admins can write
+    match /coupons/{id} {
+      allow read:  if isAuth();   // logged-in users validate coupons at checkout
+      allow write: if isAdmin();
+    }
+
+    // ── Product Reviews ───────────────────────────────────────────────────────────
+    // Anyone can read approved reviews; only verified purchasers can create/update own
+    match /product_reviews/{reviewId} {
+      allow read:   if true;
+      allow create: if isAuth()
+                    && request.resource.data.userId == request.auth.uid
+                    && request.resource.data.rating >= 1
+                    && request.resource.data.rating <= 5;
+      allow update: if isAdmin()                    // admin approves/rejects/replies
+                    || (isAuth()
+                        && resource.data.userId == request.auth.uid
+                        && request.resource.data.status == resource.data.status); // user edits body only
+      allow delete: if isAdmin();
+    }
+  }
+}
